@@ -351,6 +351,14 @@ write_efivar() {
   fi
 }
 
+write_msi_sb_setup() {
+  local root=$1 b8=$2 b9=$3 b10=$4
+  local dir="$root/sys/firmware/efi/efivars"
+  mkdir -p "$dir"
+  printf "\x07\x00\x00\x00\x01\x01\x00\x00\x${b8}\x${b9}\x${b10}" \
+    >"$dir/SecureBootSetup-7b59104a-c00d-4158-87ff-f04d6396a915"
+}
+
 run_case() {
   local name=$1
   shift
@@ -1075,3 +1083,66 @@ grep -q "Secure Boot is active" <<<"$out" || fail "aarch64 active state shows ac
 grep -q "Bootloader and kernel signatures are verified." <<<"$out" || fail "aarch64 active state shows neutral subtitle"
 ! grep -q "Ready for Easy Anti-Cheat and Fortnite." <<<"$out" || fail "aarch64 active state must not claim EAC/Fortnite ready"
 pass "ARM64 pre-switch guards, opt-in signed kernel install, and active subtitle work cleanly"
+
+# 16. MSI Secure Boot Preset note warns when non-strict and stays silent when Maximum Security or strict Image Execution Policy is set
+root="$test_dir/msi-compat-active/root"
+mkdir -p "$root/var/lib/omarchy/boot" "$root/sys/class/dmi/id"
+echo "secure_boot=enabled" >"$root/var/lib/omarchy/boot/state"
+echo "Micro-Star International Co., Ltd." >"$root/sys/class/dmi/id/board_vendor"
+write_efivar "$root" SecureBoot 1
+write_efivar "$root" SetupMode 0
+write_msi_sb_setup "$root" 00 00 00
+out=$(run_case msi-compat-active FAKE_STATUS_MODE=pass FAKE_CHOOSE=Done)
+grep -q "Secure Boot is active" <<<"$out" || fail "MSI compatibility preset keeps active status non-failing"
+grep -q "Maximum Security" <<<"$out" || fail "MSI compatibility preset shows Maximum Security note"
+
+root="$test_dir/msi-allow-exec-active/root"
+mkdir -p "$root/var/lib/omarchy/boot" "$root/sys/class/dmi/id"
+echo "secure_boot=enabled" >"$root/var/lib/omarchy/boot/state"
+echo "Micro-Star International Co., Ltd." >"$root/sys/class/dmi/id/board_vendor"
+write_efivar "$root" SecureBoot 1
+write_efivar "$root" SetupMode 0
+write_msi_sb_setup "$root" 00 02 02
+out=$(run_case msi-allow-exec-active FAKE_STATUS_MODE=pass FAKE_CHOOSE=Done)
+grep -q "Maximum Security" <<<"$out" || fail "MSI Allow Execute (02) policy must still show Maximum Security note"
+
+root="$test_dir/msi-maxsec-active/root"
+mkdir -p "$root/var/lib/omarchy/boot" "$root/sys/class/dmi/id"
+echo "secure_boot=enabled" >"$root/var/lib/omarchy/boot/state"
+echo "Micro-Star International Co., Ltd." >"$root/sys/class/dmi/id/board_vendor"
+write_efivar "$root" SecureBoot 1
+write_efivar "$root" SetupMode 0
+write_msi_sb_setup "$root" 05 00 00
+out=$(run_case msi-maxsec-active FAKE_STATUS_MODE=pass FAKE_CHOOSE=Done)
+! grep -q "Maximum Security" <<<"$out" || fail "MSI Maximum Security preset suppresses note"
+
+root="$test_dir/msi-policy-active/root"
+mkdir -p "$root/var/lib/omarchy/boot" "$root/sys/class/dmi/id"
+echo "secure_boot=enabled" >"$root/var/lib/omarchy/boot/state"
+echo "MSI" >"$root/sys/class/dmi/id/sys_vendor"
+write_efivar "$root" SecureBoot 1
+write_efivar "$root" SetupMode 0
+write_msi_sb_setup "$root" 00 04 04
+out=$(run_case msi-policy-active FAKE_STATUS_MODE=pass FAKE_CHOOSE=Done)
+! grep -q "Maximum Security" <<<"$out" || fail "MSI strict Image Execution Policy suppresses note"
+
+root="$test_dir/msi-enrolled-off/root"
+mkdir -p "$root/var/lib/omarchy/boot" "$root/sys/class/dmi/id"
+echo "secure_boot=enabled" >"$root/var/lib/omarchy/boot/state"
+echo "Micro-Star International Co., Ltd." >"$root/sys/class/dmi/id/board_vendor"
+write_efivar "$root" SecureBoot 0
+write_efivar "$root" SetupMode 0
+write_msi_sb_setup "$root" 00 00 00
+out=$(run_case msi-enrolled-off FAKE_STATUS_MODE=sb-off FAKE_CHOOSE=Done)
+grep -q "Maximum Security" <<<"$out" || fail "MSI enrolled-off screen shows Maximum Security note"
+
+root="$test_dir/msi-short-setup/root"
+mkdir -p "$root/var/lib/omarchy/boot" "$root/sys/class/dmi/id" "$root/sys/firmware/efi/efivars"
+echo "secure_boot=enabled" >"$root/var/lib/omarchy/boot/state"
+echo "Micro-Star International Co., Ltd." >"$root/sys/class/dmi/id/board_vendor"
+write_efivar "$root" SecureBoot 1
+write_efivar "$root" SetupMode 0
+printf "\x07\x00\x00\x00" >"$root/sys/firmware/efi/efivars/SecureBootSetup-7b59104a-c00d-4158-87ff-f04d6396a915"
+out=$(run_case msi-short-setup FAKE_STATUS_MODE=pass FAKE_CHOOSE=Done)
+grep -q "Secure Boot is active" <<<"$out" || fail "truncated SecureBootSetup efivar must not crash"
+pass "MSI Secure Boot Preset note follows SecureBootSetup efivar cleanly"
